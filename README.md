@@ -47,7 +47,7 @@ Postgres instead, set `DATABASE_URL=postgresql://user:pass@host:5432/db`.
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/webhooks/call-status` | Receive an event. Always `200` for valid payloads, including duplicates. `422` for invalid ones. |
+| `POST` | `/webhooks/call-status` | Receive an event. Always `200` for valid payloads, including duplicates. `422` for invalid ones, `413` for bodies over 64 KiB. |
 | `GET` | `/calls/{call_id}` | Current state of a call. `404` if the call is unknown. |
 | `GET` | `/calls/{call_id}/events` | Every distinct event for the call, ordered by provider timestamp. |
 | `GET` | `/health` | Liveness check, including the database. |
@@ -144,6 +144,13 @@ ON CONFLICT (call_id) DO UPDATE SET
 - **Unknown extra fields are ignored**, so providers can add fields without breaking us.
   Unknown *statuses* are rejected with `422`. A status we don't understand can't be
   ranked, and storing it would mean guessing.
+- **Every input is checked before it reaches the database**, so bad input gets a `422`
+  and never a `500`. That covers control characters in IDs (Postgres can't store NUL;
+  newlines would let a caller forge log lines), NUL, `NaN` and `Infinity` in metadata
+  (JSONB rejects them), and metadata over 16 KiB. `metadata: null` is treated as `{}`.
+  Validation errors say where and why, but don't echo the payload back.
+- **Request bodies are capped at 64 KiB** (`413`), including chunked uploads, so a single
+  request can't exhaust memory.
 - **asyncpg with plain SQL, no ORM.** The correctness lives in two SQL statements, and
   writing them out in full keeps them easy to review.
 - **Tests run against real Postgres**, never SQLite or mocks, because the guarantees come
@@ -161,6 +168,7 @@ app/
   service.py      ingest logic: dedupe and ordering SQL
   db.py           pool and migration runner
   embedded_pg.py  pgserver wrapper for running without Docker
+  limits.py       request body size limit (413)
 migrations/       idempotent SQL, applied at startup
 tests/            duplicates, ordering, concurrency, validation
 run.py            single entry point (Docker and local)
@@ -171,7 +179,14 @@ run.py            single entry point (Docker and local)
 ## Known gaps
 
 - **No webhook authentication.** Real providers sign their payloads (HMAC), and anyone
-  could post events here.
+  who can reach the port could post events. To limit that, Docker publishes the API on
+  `127.0.0.1` only.
+- **Local-only credentials.** The Compose database password (`calls`) and the embedded
+  Postgres (passwordless, on `127.0.0.1`) are for local development. The Compose
+  database port isn't published at all.
+- **No rate limiting.** Each request costs at most one small transaction, but a flood
+  would still reach the database. In production that belongs in the gateway or load
+  balancer.
 - **Migrations are idempotent SQL files, not a migration tool.** That's fine for one
   schema version. Changing the schema later needs Alembic or a similar tool.
 - **No pagination** on `/calls/{id}/events`. That's fine for a call's handful of events,

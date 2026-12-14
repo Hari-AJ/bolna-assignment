@@ -25,7 +25,8 @@ services:
       HOST: 0.0.0.0
       PORT: "8000"
     ports:
-      - "8000:8000"
+      # Localhost only: the webhook has no auth (see README), so don't expose it to the LAN.
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
