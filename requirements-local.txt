@@ -1,0 +1,5 @@
+# Everything needed to run and test locally WITHOUT Docker or an installed Postgres.
+# pgserver ships real PostgreSQL binaries inside a pip wheel.
+-r requirements.txt
+-r requirements-test.txt
+pgserver==0.1.4
