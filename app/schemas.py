@@ -1,8 +1,11 @@
+import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+
+MAX_METADATA_BYTES = 16 * 1024
 
 
 class CallStatus(StrEnum):
@@ -34,6 +37,34 @@ class WebhookEvent(BaseModel):
     # Must carry a timezone: a naive timestamp can't be ordered reliably.
     timestamp: AwareDatetime
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("event_id", "call_id")
+    @classmethod
+    def _no_control_characters(cls, value: str) -> str:
+        # Postgres TEXT rejects NUL (would surface as a 500), and newlines etc. would
+        # let a caller forge log lines. Real provider IDs never contain these.
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+            raise ValueError("must not contain control characters")
+        return value
+
+    @field_validator("metadata", mode="before")
+    @classmethod
+    def _null_metadata_is_empty(cls, value: Any) -> Any:
+        return {} if value is None else value
+
+    @field_validator("metadata")
+    @classmethod
+    def _metadata_storable(cls, value: dict[str, Any]) -> dict[str, Any]:
+        try:
+            # allow_nan=False: NaN/Infinity parse as JSON in Python but JSONB rejects them.
+            encoded = json.dumps(value, allow_nan=False)
+        except ValueError:
+            raise ValueError("must not contain NaN or Infinity") from None
+        if len(encoded.encode()) > MAX_METADATA_BYTES:
+            raise ValueError(f"must be at most {MAX_METADATA_BYTES} bytes as JSON")
+        if "\\u0000" in encoded:  # JSONB cannot store NUL characters
+            raise ValueError("must not contain NUL characters")
+        return value
 
 
 class IngestResult(BaseModel):

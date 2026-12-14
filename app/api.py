@@ -47,5 +47,8 @@ async def get_call_events(call_id: str, pool: asyncpg.Pool = Depends(get_pool)) 
 
 @router.get("/health", summary="Liveness and database check")
 async def health(pool: asyncpg.Pool = Depends(get_pool)) -> dict[str, str]:
-    await pool.fetchval("SELECT 1")
+    try:
+        await pool.fetchval("SELECT 1", timeout=2)
+    except (OSError, TimeoutError, asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
+        raise HTTPException(status_code=503, detail="database unavailable") from exc
     return {"status": "ok"}
