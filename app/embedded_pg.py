@@ -10,7 +10,10 @@ _servers: dict[str, object] = {}  # keep references so servers live as long as t
 
 
 def start_embedded_postgres(data_dir: Path) -> str:
-    """Start (or reuse) a Postgres instance whose data lives in data_dir. Returns a DSN."""
+    """Start (or reuse) a Postgres instance whose data lives in data_dir. Returns a DSN.
+
+    The server is stopped automatically when this process exits (data is kept).
+    """
     try:
         import pgserver
     except ImportError as exc:
@@ -26,3 +29,12 @@ def start_embedded_postgres(data_dir: Path) -> str:
     server = pgserver.get_server(data_dir, cleanup_mode="stop")
     _servers[str(data_dir)] = server
     return server.get_uri()
+
+
+def stop_embedded_postgres(data_dir: Path) -> None:
+    """Stop a server started by start_embedded_postgres now, instead of at process exit."""
+    server = _servers.pop(str(Path(data_dir).resolve()), None)
+    if server is not None:
+        # pgserver has no public stop() that keeps the data; leaving its context
+        # manager is what runs its cleanup (here: stop the server).
+        server.__exit__(None, None, None)

@@ -5,6 +5,7 @@
   so the service runs with nothing installed except `pip install -r requirements-local.txt`.
 """
 
+import logging
 import os
 from pathlib import Path
 
@@ -14,6 +15,9 @@ ROOT = Path(__file__).resolve().parent
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("pgserver").setLevel(logging.WARNING)  # very chatty at INFO
+
     if not os.environ.get("DATABASE_URL"):
         from app.embedded_pg import start_embedded_postgres
 
